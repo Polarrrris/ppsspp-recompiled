@@ -1,2 +1,5 @@
 build-*/
 ppgpu/build-*/
+test/memstick/
+test/*.log
+test/*.png

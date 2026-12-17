@@ -2,7 +2,9 @@ diff --git a/include/psprecomp/guest_memory.hpp b/include/psprecomp/guest_memory
 index 62b6aca..0738106 100644
 --- a/include/psprecomp/guest_memory.hpp
 +++ b/include/psprecomp/guest_memory.hpp
-@@ -22,2 +22,39 @@ namespace psprecomp {
+@@ -20,6 +20,43 @@ namespace psprecomp {
+ #define PSPRECOMP_MEMORY_FAST_PATH inline __attribute__((always_inline))
+ #endif
  
 +// Byte storage for one guest region. Either owns its bytes or views memory
 +// that another component (the PPSSPP GPU bridge) allocated and shares.
@@ -42,32 +44,48 @@ index 62b6aca..0738106 100644
 +void set_guest_storage_provider(GuestStorageProvider provider) noexcept;
 +
  class GuestMemory {
-@@ -244,4 +281,4 @@ public:
+ public:
+     static constexpr std::uint32_t kVramPhysicalBase = 0x04000000u;
+@@ -242,8 +279,8 @@ public:
+     void zero(std::uint32_t address, std::size_t length);
+ 
      [[nodiscard]] std::string read_c_string(std::uint32_t address, std::size_t max_length = 256u) const;
 -    [[nodiscard]] const std::vector<std::uint8_t> &bytes() const noexcept;
 -    [[nodiscard]] const std::vector<std::uint8_t> &vram_bytes() const noexcept;
 +    [[nodiscard]] const GuestBytes &bytes() const noexcept;
 +    [[nodiscard]] const GuestBytes &vram_bytes() const noexcept;
  
-@@ -257,4 +294,4 @@ private:
+ private:
+     enum class Region { Vram, Ram };
+@@ -255,8 +292,8 @@ private:
+     [[nodiscard]] ResolvedAddress resolve(std::uint32_t address, std::size_t length) const;
+     [[nodiscard]] bool is_vram_window(std::uint32_t canonical_address) const noexcept;
      [[nodiscard]] std::size_t vram_offset(std::uint32_t canonical_address) const noexcept;
 -    [[nodiscard]] const std::vector<std::uint8_t> &region_bytes(Region region) const noexcept;
 -    [[nodiscard]] std::vector<std::uint8_t> &region_bytes(Region region) noexcept;
 +    [[nodiscard]] const GuestBytes &region_bytes(Region region) const noexcept;
 +    [[nodiscard]] GuestBytes &region_bytes(Region region) noexcept;
  
-@@ -303,4 +340,4 @@ private:
+     // Canonicalize and rebase in one step.  An address below kPhysicalBase --
+     // EDRAM included -- wraps to a value far above any RAM size, so a single
+@@ -301,8 +338,8 @@ private:
+     void aot_store16_slow(std::uint32_t address, std::uint16_t value);
+     void aot_store32_slow(std::uint32_t address, std::uint32_t value);
  
 -    std::vector<std::uint8_t> vram_;
 -    std::vector<std::uint8_t> bytes_;
 +    GuestBytes vram_;
 +    GuestBytes bytes_;
      // Cached view of bytes_ for the inline fast paths.  Neither region is ever
+     // resized after construction, so these stay valid for the object's life.
+     //
 diff --git a/src/guest_memory.cpp b/src/guest_memory.cpp
 index 59b2cac..263e6dd 100644
 --- a/src/guest_memory.cpp
 +++ b/src/guest_memory.cpp
-@@ -71,4 +71,10 @@ void log_write_watch(std::uint32_t address, std::size_t length, const char *oper
+@@ -69,11 +69,29 @@ void log_write_watch(std::uint32_t address, std::size_t length, const char *oper
+ }
+ }
  
 +namespace {
 +GuestStorageProvider g_storage_provider = nullptr;
@@ -79,7 +97,7 @@ index 59b2cac..263e6dd 100644
 -    : vram_(kVramSize, 0u), bytes_(size_bytes, 0u), write_watch_enabled_(std::getenv("PSPRECOMP_WATCH_WRITE") != nullptr) {
 +    : write_watch_enabled_(std::getenv("PSPRECOMP_WATCH_WRITE") != nullptr) {
      if (size_bytes != 32u * 1024u * 1024u && size_bytes != 64u * 1024u * 1024u) {
-@@ -76,2 +82,14 @@ GuestMemory::GuestMemory(std::uint32_t size_bytes)
+         throw Error("PSP RAM size must be 32 MiB or 64 MiB");
      }
 +    std::uint8_t *external_ram = nullptr;
 +    std::uint8_t *external_vram = nullptr;
@@ -94,7 +112,11 @@ index 59b2cac..263e6dd 100644
 +        vram_.own(kVramSize);
 +    }
      // Bind the inline AOT fast paths to main RAM.  bytes_ is never resized
-@@ -116,6 +134,6 @@ GuestMemory::ResolvedAddress GuestMemory::resolve(std::uint32_t address, std::si
+     // afterwards, and the instance is non-copyable, so this stays valid.
+     ram_data_ = bytes_.data();
+@@ -114,10 +132,10 @@ GuestMemory::ResolvedAddress GuestMemory::resolve(std::uint32_t address, std::si
+     return {Region::Ram, static_cast<std::size_t>(c - kPhysicalBase)};
+ }
  
 -const std::vector<std::uint8_t> &GuestMemory::region_bytes(Region region) const noexcept {
 +const GuestBytes &GuestMemory::region_bytes(Region region) const noexcept {
@@ -103,60 +125,120 @@ index 59b2cac..263e6dd 100644
 -std::vector<std::uint8_t> &GuestMemory::region_bytes(Region region) noexcept {
 +GuestBytes &GuestMemory::region_bytes(Region region) noexcept {
      return region == Region::Vram ? vram_ : bytes_;
-@@ -152,3 +170,3 @@ std::uint32_t GuestMemory::aot_load32_slow(std::uint32_t address) const {
+ }
+ 
+@@ -150,7 +168,7 @@ std::uint16_t GuestMemory::aot_load16_slow(std::uint32_t address) const {
+ 
+ std::uint32_t GuestMemory::aot_load32_slow(std::uint32_t address) const {
      const std::uint32_t c = canonical(address);
 -    const std::vector<std::uint8_t> *data = nullptr;
 +    const GuestBytes *data = nullptr;
      std::size_t offset = 0u;
-@@ -194,3 +212,3 @@ void GuestMemory::aot_store16_slow(std::uint32_t address, std::uint16_t value) {
+     if (is_vram_window(c)) {
+         data = &vram_;
+@@ -192,7 +210,7 @@ void GuestMemory::aot_store8_slow(std::uint32_t address, std::uint8_t value) {
+ void GuestMemory::aot_store16_slow(std::uint32_t address, std::uint16_t value) {
+     if (write_watch_enabled_) { store16(address, value); return; }
      const std::uint32_t c = canonical(address);
 -    std::vector<std::uint8_t> *data = nullptr;
 +    GuestBytes *data = nullptr;
      std::size_t offset = 0u;
-@@ -208,3 +226,3 @@ void GuestMemory::aot_store32_slow(std::uint32_t address, std::uint32_t value) {
+     if (is_vram_window(c)) { data = &vram_; offset = vram_offset(c); }
+     else if (c >= kPhysicalBase) { data = &bytes_; offset = static_cast<std::size_t>(c - kPhysicalBase); }
+@@ -206,7 +224,7 @@ void GuestMemory::aot_store16_slow(std::uint32_t address, std::uint16_t value) {
+ void GuestMemory::aot_store32_slow(std::uint32_t address, std::uint32_t value) {
+     if (write_watch_enabled_) { store32(address, value); return; }
      const std::uint32_t c = canonical(address);
 -    std::vector<std::uint8_t> *data = nullptr;
 +    GuestBytes *data = nullptr;
      std::size_t offset = 0u;
-@@ -440,4 +458,4 @@ std::string GuestMemory::read_c_string(std::uint32_t address, std::size_t max_le
+     if (is_vram_window(c)) { data = &vram_; offset = vram_offset(c); }
+     else if (c >= kPhysicalBase) { data = &bytes_; offset = static_cast<std::size_t>(c - kPhysicalBase); }
+@@ -438,7 +456,7 @@ std::string GuestMemory::read_c_string(std::uint32_t address, std::size_t max_le
+     }
+     throw Error("Unterminated guest string at " + hex32(address));
  }
 -const std::vector<std::uint8_t> &GuestMemory::bytes() const noexcept { return bytes_; }
 -const std::vector<std::uint8_t> &GuestMemory::vram_bytes() const noexcept { return vram_; }
 +const GuestBytes &GuestMemory::bytes() const noexcept { return bytes_; }
 +const GuestBytes &GuestMemory::vram_bytes() const noexcept { return vram_; }
  
+ } // namespace psprecomp
 diff --git a/src/runtime.cpp b/src/runtime.cpp
-index d6802f8..1746e93 100644
+index d6802f8..6909500 100644
 --- a/src/runtime.cpp
 +++ b/src/runtime.cpp
-@@ -1,2 +1,3 @@
+@@ -1,4 +1,5 @@
  #include "psprecomp/runtime.hpp"
 +#include "psprecomp/runtime_hooks.hpp"
  #include "psprecomp/common.hpp"
-@@ -25,2 +26,4 @@ using RuntimePostImportHook = void (*)(Runtime &, AllegrexContext &);
+ 
+ #include <algorithm>
+@@ -23,6 +24,8 @@ std::uint64_t g_runtime_thread_switch_generation_fast = 0u;
+ namespace {
+ using RuntimePostImportHook = void (*)(Runtime &, AllegrexContext &);
  RuntimePostImportHook g_post_import_hook = nullptr;
 +RuntimeUnknownPcHook g_unknown_pc_hook = nullptr;
 +RuntimeMissingImportHook g_missing_import_hook = nullptr;
  std::int32_t g_runtime_thread_uid = -1;
-@@ -113,2 +116,5 @@ void set_runtime_post_chained_call_hook(RuntimePostChainedCallHook hook) noexcep
+ std::array<char, 64> g_runtime_thread_name{};
+ std::uint32_t g_runtime_dispatch_pc = 0u;
+@@ -111,6 +114,17 @@ void set_runtime_post_chained_call_hook(RuntimePostChainedCallHook hook) noexcep
+ }
+ 
  void set_runtime_post_import_hook(RuntimePostImportHook hook) noexcept { g_post_import_hook = hook; }
 +void set_runtime_unknown_pc_hook(RuntimeUnknownPcHook hook) noexcept { g_unknown_pc_hook = hook; }
 +void set_runtime_missing_import_hook(RuntimeMissingImportHook hook) noexcept { g_missing_import_hook = hook; }
 +void runtime_invalidate_execution_context() noexcept { ++g_runtime_thread_switch_generation_fast; }
++// A host that runs the recompiled code as one CPU core among others (PPSSPP) needs control back at times.
++// The flag is read at the top of the outer dispatch loop; the generation bump makes nested native frames
++// return to it, exactly as for a thread switch.
++static bool g_runtime_yield_requested = false;
++void runtime_yield() noexcept {
++    g_runtime_yield_requested = true;
++    ++g_runtime_thread_switch_generation_fast;
++}
  void set_runtime_thread_identity(std::int32_t uid, const std::string &name) noexcept {
-@@ -646,2 +652,3 @@ void Runtime::run(std::uint32_t entry, std::uint64_t max_dispatches) {
+     if (uid != g_runtime_thread_uid) ++g_runtime_thread_switch_generation_fast;
+     g_runtime_thread_uid = uid;
+@@ -644,6 +658,7 @@ void Runtime::run(std::uint32_t entry, std::uint64_t max_dispatches) {
+             chain_context_invalidated_ = false;
+             const std::int32_t dispatch_thread_uid = g_runtime_thread_uid;
              RecompiledFunction function = lookup_function(before);
 +            if (function == nullptr && g_unknown_pc_hook != nullptr && g_unknown_pc_hook(*this, cpu_)) return;
              if (function == nullptr) {
-@@ -724,2 +731,3 @@ void Runtime::run(std::uint32_t entry, std::uint64_t max_dispatches) {
+                 stop("No recompiled function registered at " + hex32(before) + " (last dispatched function " + hex32(g_runtime_dispatch_pc) +
+                  ", ra " + hex32(cpu_.gpr[31]) + ", sp " + hex32(cpu_.gpr[29]) + ", a0 " + hex32(cpu_.gpr[4]) + ")");
+@@ -711,6 +726,10 @@ void Runtime::run(std::uint32_t entry, std::uint64_t max_dispatches) {
+         const std::uint64_t starvation_every = starvation != nullptr ? g_starvation_interval : 0u;
+         std::uint64_t executed_dispatches = 0u;
+         for (; executed_dispatches < max_dispatches && !stopped_; ++executed_dispatches) {
++            if (g_runtime_yield_requested) {
++                g_runtime_yield_requested = false;
++                return;
++            }
+             const std::uint32_t before = cpu_.pc;
+             chain_context_invalidated_ = false;
+             const std::int32_t dispatch_thread_uid = g_runtime_thread_uid;
+@@ -722,6 +741,7 @@ void Runtime::run(std::uint32_t entry, std::uint64_t max_dispatches) {
+             // back to exact per-PC dispatch automatically.
+             RecompiledFunction function = lookup_generated_unit(before);
              if (function == nullptr) function = lookup_function(before);
 +            if (function == nullptr && g_unknown_pc_hook != nullptr && g_unknown_pc_hook(*this, cpu_)) continue;
              if (function == nullptr) {
-@@ -784,2 +792,3 @@ void Runtime::run(std::uint32_t entry, std::uint64_t max_dispatches) {
+                 stop("No recompiled function registered at " + hex32(before) + " (last dispatched function " + hex32(g_runtime_dispatch_pc) +
+                  ", ra " + hex32(cpu_.gpr[31]) + ", sp " + hex32(cpu_.gpr[29]) + ", a0 " + hex32(cpu_.gpr[4]) + ")");
+@@ -782,6 +802,7 @@ void Runtime::run(std::uint32_t entry, std::uint64_t max_dispatches) {
+         chain_context_invalidated_ = false;
+         RecompiledFunction function = lookup_function(before);
          const FunctionEntry *function_entry = lookup_entry(before);
 +        if (function == nullptr && g_unknown_pc_hook != nullptr && g_unknown_pc_hook(*this, cpu_)) continue;
          if (function == nullptr) {
-@@ -1225,2 +1234,7 @@ void Runtime::invoke_import_cached(std::uint32_t slot, std::string_view library,
+             stop("No recompiled function registered at " + hex32(before) + " (last dispatched function " + hex32(g_runtime_dispatch_pc) +
+                  ", ra " + hex32(cpu_.gpr[31]) + ", sp " + hex32(cpu_.gpr[29]) + ", a0 " + hex32(cpu_.gpr[4]) + ")");
+@@ -1223,6 +1244,11 @@ void Runtime::invoke_import_cached(std::uint32_t slot, std::string_view library,
+         const auto library_it = hle_.find(library);
+         const auto function_it = library_it != hle_.end()
              ? library_it->second.find(nid) : HleLibrary::const_iterator{};
 +        if ((library_it == hle_.end() || function_it == library_it->second.end()) &&
 +            g_missing_import_hook != nullptr && g_missing_import_hook(*this, library, nid)) {
@@ -164,7 +246,11 @@ index d6802f8..1746e93 100644
 +            return;
 +        }
          if (library_it == hle_.end() || function_it == library_it->second.end()) {
-@@ -1249,2 +1263,7 @@ void Runtime::invoke_import(std::string_view library, std::uint32_t nid, Allegre
+             const std::string library_name(library);
+             const auto name = nids_.resolve(library_name, nid).value_or(hex32(nid));
+@@ -1247,6 +1273,11 @@ void Runtime::invoke_import(std::string_view library, std::uint32_t nid, Allegre
+     const auto library_it = hle_.find(library);
+     const auto function_it = library_it != hle_.end()
          ? library_it->second.find(nid) : HleLibrary::const_iterator{};
 +    if ((library_it == hle_.end() || function_it == library_it->second.end()) &&
 +        g_missing_import_hook != nullptr && g_missing_import_hook(*this, library, nid)) {
@@ -172,12 +258,14 @@ index d6802f8..1746e93 100644
 +        return;
 +    }
      if (library_it == hle_.end() || function_it == library_it->second.end()) {
+         const std::string library_name(library);
+         const auto name = nids_.resolve(library_name, nid).value_or(hex32(nid));
 diff --git a/include/psprecomp/runtime_hooks.hpp b/include/psprecomp/runtime_hooks.hpp
 new file mode 100644
-index 0000000..fe00c16
+index 0000000..505e525
 --- /dev/null
 +++ b/include/psprecomp/runtime_hooks.hpp
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,33 @@
 +#pragma once
 +// Hooks for embedding the runtime under an emulator's system layer (e.g.
 +// PPSSPP's Core, see ppgpu/pphle.cpp). Kept out of runtime.hpp so adding them
@@ -205,5 +293,9 @@ index 0000000..fe00c16
 +// Marks the PSP execution context as replaced (an interrupt or kernel switch
 +// done outside set_runtime_thread_identity), so nested native frames unwind.
 +void runtime_invalidate_execution_context() noexcept;
++
++// Hands control back to whoever called Runtime::run, from anywhere (a hook, an import): nested native
++// frames unwind and run() returns without stopping the runtime. Call run() again to resume at cpu().pc.
++void runtime_yield() noexcept;
 +
 +}  // namespace psprecomp

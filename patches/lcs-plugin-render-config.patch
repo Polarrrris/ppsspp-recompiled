@@ -1,0 +1,32 @@
+diff --git a/lcs/host/lcs_render_config.cpp b/lcs/host/lcs_render_config.cpp
+index d1ed0ee..2d8c42c 100644
+--- a/lcs/host/lcs_render_config.cpp
++++ b/lcs/host/lcs_render_config.cpp
+@@ -547,6 +547,14 @@ void lcs_set_frame_rate(std::uint32_t frame_rate) noexcept {
+     global_configuration().timing.frame_rate = frame_rate;
+ }
+ 
++void lcs_set_widescreen(bool enabled, std::uint32_t aspect_x, std::uint32_t aspect_y) noexcept {
++    std::lock_guard<std::mutex> guard(global_configuration_mutex());
++    WidescreenConfiguration &w = global_configuration().widescreen;
++    w.enabled = enabled;
++    w.aspect_x = aspect_x;
++    w.aspect_y = aspect_y;
++}
++
+ void lcs_set_internal_resolution(InternalResolutionMode mode, std::uint32_t scale) noexcept {
+     scale = std::clamp(scale, 1u, 8u);
+     std::lock_guard<std::mutex> guard(global_configuration_mutex());
+diff --git a/lcs/host/lcs_render_config.hpp b/lcs/host/lcs_render_config.hpp
+index dcf0820..af59d8b 100644
+--- a/lcs/host/lcs_render_config.hpp
++++ b/lcs/host/lcs_render_config.hpp
+@@ -84,6 +84,8 @@ void lcs_set_view_distance(float value) noexcept;
+ void lcs_set_fullscreen_setting(bool enabled) noexcept;
+ void lcs_set_show_fps(bool enabled) noexcept;
+ void lcs_set_frame_rate(std::uint32_t frame_rate) noexcept;
++// aspect_x:aspect_y of the picture (0:0 = the screen's own); enabled=false is the game's native 16:9.
++void lcs_set_widescreen(bool enabled, std::uint32_t aspect_x, std::uint32_t aspect_y) noexcept;
+ void lcs_set_internal_resolution(InternalResolutionMode mode, std::uint32_t scale) noexcept;
+ 
+ [[nodiscard]] PresentationRectangle calculate_presentation_rectangle(

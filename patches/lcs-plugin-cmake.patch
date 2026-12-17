@@ -1,0 +1,28 @@
+--- a/lcs/CMakeLists.txt
++++ b/lcs/CMakeLists.txt
+@@ -247,3 +247,25 @@
+     endif()
+ endif()
+ 
++
++# PPSSPP "Recompiled" plugin (Polarrrris/recomp-ppsspp-bridge): the recompiled game as a shared library that
++# PPSSPP loads and runs as its CPU. Needs the generated units built position independent
++# (-DCMAKE_POSITION_INDEPENDENT_CODE=ON) and PPSSPP's source dir for the plugin ABI header.
++option(LCS_PPSSPP_PLUGIN "Build lcs_ppsspp_plugin.so for PPSSPP's Recompiled mode" OFF)
++set(PPSSPP_PLUGIN_ABI_DIR "" CACHE PATH "PPSSPP source dir (Core/Recomp/RecompPluginAbi.h)")
++if(LCS_PPSSPP_PLUGIN AND TARGET lcs_generated AND NOT WIN32)
++    add_library(lcs_ppsspp_plugin SHARED
++        plugin/plugin_ppsspp.cpp
++        plugin/plugin_stubs.cpp
++        host/lcs_render_config.cpp
++        host/lcs_world_detail.cpp
++        host/lcs_lang.cpp
++        host/lcs_render_size.cpp
++        host/lcs_frame_limit.cpp
++        host/lcs_perf_log.cpp
++        host/lcs_profiler.cpp)
++    target_include_directories(lcs_ppsspp_plugin PRIVATE host ${PPSSPP_PLUGIN_ABI_DIR})
++    target_link_libraries(lcs_ppsspp_plugin PRIVATE lcs_generated psprecomp_core PkgConfig::SDL2 Threads::Threads)
++    target_link_options(lcs_ppsspp_plugin PRIVATE -Wl,--exclude-libs,ALL)
++    set_target_properties(lcs_ppsspp_plugin PROPERTIES POSITION_INDEPENDENT_CODE ON)
++endif()
