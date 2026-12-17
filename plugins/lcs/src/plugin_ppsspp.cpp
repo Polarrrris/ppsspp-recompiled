@@ -11,6 +11,7 @@
 #include "psprecomp/runtime.hpp"
 #include "psprecomp/runtime_hooks.hpp"
 
+#include <cstddef>
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
@@ -220,7 +221,9 @@ const char *const kSettingsJson = R"JSON({"settings":[
   "hint":"How far the world is drawn. Higher costs speed."},
  {"type":"header","label":"Speed"},
  {"key":"frame_rate","type":"choice","label":"Frame rate","default":0,"choices":["60 fps","30 fps"],
-  "hint":"30 fps is the game's own limiter and is steadier on slow devices."}
+  "hint":"30 fps is the game's own limiter and is steadier on slow devices."},
+ {"key":"ge_async","type":"bool","label":"Draw on a separate CPU core","default":true,
+  "hint":"Runs the graphics on its own core next to the game code. Takes effect when the game starts."}
 ]})JSON";
 
 const RecompPluginInfo kInfo = {
@@ -231,6 +234,20 @@ const RecompPluginInfo kInfo = {
     20,  // cycles per dispatch
     kSettingsJson,
 };
+
+// LCS builds its frame's main display list in VRAM, alternating between two buffers (0x04000000 /
+// 0x04044000) in game, so the GE may draw one while the game writes the other. Loading screens
+// reuse one buffer and rewrite it right after enqueueing (stray black lines when drawn in
+// parallel): a VRAM list at the same address as the previous one runs synchronously. So do lists
+// in RAM (loading screens, 0x08E5C200 / 0x08E5CA40): the game rewrites those without waiting for
+// the GE, which then ran past a half-written list and never came back (black screen leaving a room).
+std::int32_t ge_list_sync(std::uint32_t list_start) {
+    static std::uint32_t last_vram_list = 0;
+    if ((list_start & 0x0F000000u) != 0x04000000u) return 1;
+    const bool repeat = list_start == last_vram_list;
+    last_vram_list = list_start;
+    return repeat ? 1 : 0;
+}
 
 bool provide_storage(std::uint32_t, std::uint8_t **ram, std::uint8_t **vram) {
     *ram = g_host->ram;
@@ -257,6 +274,9 @@ int recomp_plugin_init(const RecompHostApi *host) {
         psprecomp::set_runtime_starvation_hook(&timing_hook, g_dispatch_interval);
         g_cycles_per_dispatch = kInfo.cycles_per_dispatch;
         apply_settings();
+        if (host->get_bool("ge_async", 1) &&
+            host->struct_size >= offsetof(RecompHostApi, set_ge_async) + sizeof(host->set_ge_async) && host->set_ge_async)
+            host->set_ge_async(&ge_list_sync);
         say(2, "LCS plugin: %zu generated functions", g_runtime->function_count());
     } catch (const std::exception &ex) {
         say(0, "LCS plugin init failed: %s", ex.what());

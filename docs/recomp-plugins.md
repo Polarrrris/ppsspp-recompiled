@@ -38,3 +38,14 @@ Host API highlights: `ram`/`vram` (PPSSPP's memory), `get_regs/set_regs`, `sysca
 3. Provide whatever the generated code asks its host for (stubs where PPSSPP owns the feature: input, window, menu).
 4. Declare the game's options in `settings_json`; read them in `settings_changed`.
 5. Calibrate `cycles_per_dispatch`.
+
+## GPU on its own core (set_ge_async)
+
+PPSSPP normally runs display lists on the emulator thread, which on a slow handheld can be half of the
+frame time. A plugin may call host->set_ge_async(policy) from init (check struct_size covers it first):
+the GE then runs on a worker thread next to the game code, like the real PSP. The host waits for the
+worker before any call or event that touches GPU/GE state and whenever the CPU loop is left (frame end,
+pause, exit). A game that rewrites a display list right after enqueueing it must pass a policy
+(list start address -> nonzero = run that list synchronously); LCS: lists in RAM, and a VRAM list
+repeating the previous one. RECOMP_GE_ASYNC=0 turns it off. Measured on an R36S: the game thread was
+~50% GPU command processing before; the user found LCS clearly smoother with the worker on.
