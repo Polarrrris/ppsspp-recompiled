@@ -1,4 +1,4 @@
 [submodule "ppsspp"]
 	path = ppsspp
 	url = https://github.com/Polarrrris/ppsspp.git
-	branch = recomp-bridge
+	branch = recomp-frontend

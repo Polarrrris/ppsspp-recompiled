@@ -1,4 +1,4 @@
-# recomp-ppsspp-bridge
+# PPSSPP Recompiled
 
 Statically recompiled PSP games that run **inside PPSSPP**: the app looks and behaves like PPSSPP, with one added
 option, *Settings → Recompiled*. Turn it on and a game that has a recompiled version runs it instead of the JIT, and
@@ -39,8 +39,8 @@ PPSSPP (fork, branch recomp-frontend)            plugin (one shared library per 
 ## Build and run (PC)
 
 ```sh
-git clone --recurse-submodules https://github.com/Polarrrris/recomp-ppsspp-bridge.git
-cd recomp-ppsspp-bridge/ppsspp
+git clone --recurse-submodules https://github.com/Polarrrris/ppsspp-recompiled.git
+cd ppsspp-recompiled/ppsspp
 git checkout recomp-frontend
 cmake -S . -B build-x86-sdl -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DUSE_DISCORD=OFF -DUSE_MINIUPNPC=OFF \
   -DUSE_FFMPEG=ON -DUSE_SYSTEM_FFMPEG=ON -DUNITTEST=OFF -DCMAKE_CXX_FLAGS="-isystem $PWD/ext"
@@ -50,10 +50,10 @@ ninja -C build-x86-sdl PPSSPPSDL
 LCS plugin (in an lcs-recomp checkout at `2d58632`):
 
 ```sh
-git apply recomp-ppsspp-bridge/patches/psprecomp-hooks.patch recomp-ppsspp-bridge/patches/lcs-plugin-*.patch
-mkdir -p lcs/plugin && cp recomp-ppsspp-bridge/plugins/lcs/src/*.cpp lcs/plugin/
+git apply ppsspp-recompiled/patches/psprecomp-hooks.patch ppsspp-recompiled/patches/lcs-plugin-*.patch
+mkdir -p lcs/plugin && cp ppsspp-recompiled/plugins/lcs/src/*.cpp lcs/plugin/
 cmake -S . -B out/x86-plugin -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-  -DPSPRECOMP_BUILD_TESTS=OFF -DLCS_PPSSPP_PLUGIN=ON -DPPSSPP_PLUGIN_ABI_DIR=<recomp-ppsspp-bridge>/ppsspp
+  -DPSPRECOMP_BUILD_TESTS=OFF -DLCS_PPSSPP_PLUGIN=ON -DPPSSPP_PLUGIN_ABI_DIR=<ppsspp-recompiled>/ppsspp
 ninja -C out/x86-plugin lcs_ppsspp_plugin
 ```
 
